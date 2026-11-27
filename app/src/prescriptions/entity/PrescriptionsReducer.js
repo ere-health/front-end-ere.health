@@ -21,6 +21,7 @@ import {
   MedicationRequestPrescription,
 } from "../../components/popup/boundary/MedicamentProfile.js"
 import { Mapper } from "../../libs/helper/Mapper.js";
+import { upgradeBundleToKbv14, getDosageText } from "./Kbv14.js";
 import { createReducer } from "../../libs/redux-toolkit.esm.js"
 import { settingsReducer }   from "../../components/settings/entity/SettingsReducer.js";
 import serverWebSocketActionForwarder from "../../prescriptions/boundary/websocket/ServerWebSocketActionForwarder.js";
@@ -293,6 +294,8 @@ export const prescriptions = createReducer(initialState, (builder) => {
           if(medication.resource.meta.profile[0].startsWith("https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_Ingredient")) {
             delete medicationRequest.resource.substitution;
           }
+          // KBV eRP 1.4: profile versions, meta.versionId, dosage flag and generated dosage text
+          upgradeBundleToKbv14(prescription);
         }
       }
 
@@ -824,7 +827,7 @@ export const prescriptions = createReducer(initialState, (builder) => {
             "healthInsuranceNumber": coverage?.payor[0]?.identifier.value,
             "pzn": medication?.code?.coding[0]?.code,
             "autIdem": medicationRequest?.substitution?.allowedBoolean,
-            "dosage": medicationRequest?.dosageInstruction[0]?.text,
+            "dosage": getDosageText(medicationRequest),
             "medicineDescription": medication?.code?.text,
             "extraPaymentNecessary": KBV_EX_ERP_StatusCoPayment,
             "creationDateTime": new Date().toISOString().split('.').shift() + 'Z',

@@ -1,17 +1,16 @@
+import { getDosageText, setFreeTextDosage, unknownIngredient } from "../../../prescriptions/entity/Kbv14.js";
 // load KBV eRP v1.1.0 examples into the app issuing this command into the browser's console:
 // > window.__socket.send(JSON.stringify({"type": "AllKBVExamples", "folder": "../KBV_FHIR_eRP_V1_1_0/examples"}))
 
 // MedicationRequest.Prescription: https://simplifier.net/erezept/kbvprerpprescription
 export const MedicationRequestPrescription = {
   profile: 'Prescription',
-  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Prescription|1.3',
+  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Prescription|1.4',
 
   getValuesFromFHIR: (medicationRequestFHIR) =>{
     return {
       dispenseQuantity:  medicationRequestFHIR?.resource?.dispenseRequest?.quantity?.value ?? 0,
-      dosageInstruction: medicationRequestFHIR?.resource?.dosageInstruction?.[0]?.patientInstruction
-                      ?? medicationRequestFHIR?.resource?.dosageInstruction?.[0]?.text
-                      ?? '',
+      dosageInstruction: getDosageText(medicationRequestFHIR?.resource),
     }
   },
 
@@ -24,40 +23,10 @@ export const MedicationRequestPrescription = {
     if (dispenseQuantityFHIR) 
       dispenseQuantityFHIR.value = Number(dispenseQuantity);
 
-    // 0..1 dosageInstruction
-    const dosageFHIR = medicationRequestFHIR?.resource?.dosageInstruction?.[0];
-    if (dosageFHIR===undefined) {
-      if (dosageInstruction) {
-        Object.assign(medicationRequestFHIR?.resource, { dosageInstruction: [{text:dosageInstruction}]});
-      }
-    }
-    else {
-      // 0..1 patientInstruction
-      let propertyName = 'patientInstruction';
-      // 0..1 text
-      if (! (propertyName in dosageFHIR)) 
-        propertyName = 'text';
-      if (dosageInstruction) 
-        dosageFHIR[propertyName] = dosageInstruction;
-      else
-        delete dosageFHIR[propertyName];
-      // 0..1 dosierungskennzeichen
-      const dosageFlagFHIR = dosageFHIR?.extension?.filter(row=>row.url===MedicamentProfile.urlDosageFlag)?.[0];
-      if (dosageFlagFHIR!==undefined)
-        dosageFlagFHIR.valueBoolean = Boolean(dosageInstruction);
-      // ERROR - Bundle - Regel -erp-angabeDosierungRezepturVerbot: 'Bei einer Rezepturverordnung dürfen Dosierkennzeichen und Dosieranweisung nicht angegeben werden.'
-      // ERROR - Bundle - Regel -erp-angabeGebrauchsanweisungRezeptur: 'Die Gebrauchsanweisung (dosageInstruction.patientInstruction) fehlt, muss bei einer Rezepturverordnung aber angegeben werden'
-      if(medicationType === "rezeptur") {
-        // Remove dosage flag extension 
-        dosageFHIR.extension = dosageFHIR?.extension?.filter(row=>row.url!=MedicamentProfile.urlDosageFlag);
-        if(dosageFHIR.extension && dosageFHIR.extension.length == 0) {
-          delete dosageFHIR.extension;
-        }
-        // Remove dosage text
-        delete dosageFHIR?.text;
-        dosageFHIR.patientInstruction = dosageInstruction;
-      }
-    };
+    // KBV eRP 1.4: the dosage flag is an extension of the MedicationRequest and the free text
+    // is accompanied by the generated dosage text extensions. This also applies to compounding
+    // prescriptions (-erp-angabeKennzeichenDosierungRezepturTrue), patientInstruction is gone.
+    setFreeTextDosage(medicationRequestFHIR?.resource, dosageInstruction);
   },
 }
 
@@ -65,7 +34,7 @@ export const MedicationRequestPrescription = {
 export const MedicamentProfilePZN = {
   profile: 'PZN',
   label:   'PZN',
-  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_PZN|1.3',
+  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_PZN|1.4',
 
   getValuesFromFHIR: (medicationFHIR) =>{
     const values = {
@@ -149,25 +118,8 @@ export const MedicamentProfilePZN = {
       Object.assign(fhir.resource, {amount});
     }
 
-    Object.assign(fhir.resource, {ingredient: [{
-        "itemCodeableConcept": {
-            "coding": [{
-              "system": "http://fhir.de/CodeSystem/ask",
-              "code": "0000"
-            }],
-            "text": "Unknown ingredient"
-          },
-          "strength": {
-            "numerator": {
-              "value": 1,
-              "unit": "mg"
-            },
-            "denominator": {
-              "value": 1,
-              "unit": "Tbl."
-            }
-          }
-    }]}); // required by profile but not used for PZN medication
+    // 1..* ingredient is required by the profile but not known for PZN medication
+    Object.assign(fhir.resource, {ingredient: [unknownIngredient()]});
     return fhir;    
   },
 
@@ -177,7 +129,7 @@ export const MedicamentProfilePZN = {
 export const MedicamentProfileFreeText = {
   profile: 'FreeText',
   label:   'Freitext',
-  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_FreeText|1.3',
+  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_FreeText|1.4',
 
   getValuesFromFHIR: (medicationFHIR) =>{
     return {
@@ -231,7 +183,7 @@ export const MedicamentProfileFreeText = {
 export const MedicamentProfileIngredient = {
   profile: 'Ingredient',
   label:   'Wirkstoff',
-  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_Ingredient|1.3',
+  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_Ingredient|1.4',
 
   getValuesFromFHIR: (medicationFHIR) =>{
     const values = {
@@ -367,7 +319,7 @@ const IngredientIngredientItemCodeableConcept = {
 export const MedicamentProfileCompounding = {
   profile: 'Compounding',
   label:   'Rezeptur',
-  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_Compounding|1.3',
+  urlProfile : 'https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_Compounding|1.4',
 
   getValuesFromFHIR: (medicationFHIR) =>{
     const values = {
