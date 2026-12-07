@@ -3,7 +3,7 @@
 export const MainWindowValidationRules = {
     //String
     'coverage-payor-display': ['required', 'regex:/^.{1,50}$/'],  
-    'coverage-payor-type': ['required', 'regex:/^((GKV)|(PKV)|(BG)|(SEL)|(SOZ)|(GPV)|(PPV)|(BEI)|(UK))$/'],  
+    'coverage-payor-type': ['required', 'regex:/^((GKV)|(PKV)|(BG)|(SEL)|(SOZ)|(GPV)|(PPV)|(BEI)|(UK)|(SKT))$/'],  
     // 'full-patient-address': ['required',
     //     'regex:/^[a-z A-ZäöüÄÖÜß\\-\\.]{0,20} ?[a-z A-ZäöüÄÖÜß\'\\-]{1,50} [a-z A-ZäöüÄÖÜß\\-\\.]{1,50}, [a-z A-ZäöüÄÖÜß\\-\\.0-9]{1,50} [a-z A-ZäöüÄÖÜß\\-\\.0-9]{1,10}, [0-9]{5} [a-z A-ZäöüÄÖÜß\\-\\.]{1,32}$/'],
     'organization-summary': ['required', 
@@ -24,6 +24,7 @@ export const MainWindowValidationRules = {
     'Unfalltag': ['regex:/^[0-9]{4}\\-[0-9]{1,2}\\-[0-9]{1,2}$/'],
     'noctu': [],
     'unfallbetrieb': [],
+    'coverage-alternative-iknr': ['regex:/^[0-9]{9}$/'],
 
 };
 
@@ -95,7 +96,7 @@ export const MainWindowErrorMessages = {
     },
     'coverage-payor-type': {
         required: 'Es muss ein Typ der Versicherung angegeben werden',
-        regex: 'Der Typ muss aus den folgenden Werten bestehen: GKV, PKV, BG, SEL, SOZ, GPV, PPV, BEI, UK'
+        regex: 'Der Typ muss aus den folgenden Werten bestehen: GKV, PKV, BG, SEL, SOZ, GPV, PPV, BEI, UK, SKT'
     },
     'medicationText': {
         required: 'Es muss ein Medikamentenname angegeben werden',
@@ -123,6 +124,9 @@ export const MainWindowErrorMessages = {
     'kvid': {
         required: 'Es muss eine Krankenkassennummer angegeben werden',
         regex: 'Die Krankenkassennummer muss 8 oder 10 Zeichen lang sein und besteht aus einem Buchstaben und Ziffern'
+    },
+    'coverage-alternative-iknr': {
+        regex: 'Das IK des Unfallversicherungsträgers muss 9 Ziffern lang sein'
     },
     'coverage-payor-iknr': {
         required: 'Die IK Nummer der Versucherung muss angegeben werden',

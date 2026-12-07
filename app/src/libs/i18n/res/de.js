@@ -19,6 +19,8 @@ export const de = {
   Other              : "Sonstige"      ,
   Accident           : "Unfall"        ,
   IndustrialAccident : "Arbeitsunfall" ,
+  OccupationalDisease : "Berufskrankheit" ,
+  AccidentInsuranceId : "IK Unfallversicherungsträger" ,
 
   //popup doctor login
   popupLoginText: [

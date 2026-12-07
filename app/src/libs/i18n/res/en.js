@@ -17,6 +17,8 @@ export const en = {
   Other              : "Other"               ,
   Accident           : "Accident"            ,
   IndustrialAccident : "Industrial accident" ,
+  OccupationalDisease : "Occupational disease" ,
+  AccidentInsuranceId : "Accident insurance IK" ,
 
   popupLoginText: [
     "Please place your ",

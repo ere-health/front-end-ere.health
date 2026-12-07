@@ -219,3 +219,90 @@ test("changing the medication type in the popup starts with values that only mis
     assert.ok(validateMedication(empty).length > 0, `${profile}: an empty medication can not be saved`);
   }
 });
+
+test("KBV TA P36-39: the date of issue is set to the date of the signature in German time", async () => {
+  const { setIssueDateToToday } = await import("../app/src/prescriptions/entity/Kbv14.js");
+  const bundle = { entry: [{ resource: { resourceType: "MedicationRequest", authoredOn: "2026-11-30" } }] };
+  // 23:30 UTC is already the next day in Germany
+  setIssueDateToToday(bundle, new Date("2026-12-06T23:30:00Z"));
+  assert.equal(bundle.entry[0].resource.authoredOn, "2026-12-07");
+});
+
+test("KBV TA P36-26: a compounding prescription needs a dosage", () => {
+  const errors = validateMedication({ ...POPUP_VALUES.compounding, dosageInstruction: " " });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Gebrauchsanweisung/);
+});
+
+test("KBV TA Tabelle 42: dosage and amount are limited in length", () => {
+  assert.equal(validateMedication({ ...POPUP_VALUES.pzn, dosageInstruction: "x".repeat(501) }).length, 1);
+  assert.equal(validateMedication({ ...POPUP_VALUES.ingredient, amountNumeratorValue: "12345678" }).length, 1);
+});
+
+// ---- KBV TA e16A P6-02, P36-38, Tabelle 42 ID 7, 9, 73-75, 77: accident, payor and co-payment ----
+const URL_ACCIDENT = "https://fhir.kbv.de/StructureDefinition/KBV_EX_FOR_Accident";
+const kbv14 = await import("../app/src/prescriptions/entity/Kbv14.js");
+
+function accidentBundle({ code, day, company, payorType = "GKV", alternativeIk, authoredOn = "2026-12-07" } = {}) {
+  const bundle = structuredClone(generateBundles().pzn);
+  const request = resource(bundle, "MedicationRequest");
+  request.authoredOn = authoredOn;
+  if (code) {
+    const extension = [{ url: "Unfallkennzeichen", valueCoding: { system: "https://fhir.kbv.de/CodeSystem/KBV_CS_FOR_Ursache_Type", code } }];
+    if (day !== undefined) extension.push({ url: "Unfalltag", valueDate: day });
+    if (company !== undefined) extension.push({ url: "Unfallbetrieb", valueString: company });
+    request.extension.push({ url: URL_ACCIDENT, extension });
+  }
+  resource(bundle, "Coverage").type.coding[0].code = payorType;
+  if (alternativeIk !== undefined) kbv14.setAlternativeIk(bundle, alternativeIk);
+  return bundle;
+}
+const coPayment = (bundle) => resource(bundle, "MedicationRequest").extension.find(row => row.url.includes("StatusCoPayment")).valueCoding.code;
+const accidentParts = (bundle) => resource(bundle, "MedicationRequest").extension.find(row => row.url === URL_ACCIDENT).extension.map(row => row.url);
+
+test("accident at work: free of co-payment, payor type UK uses the KBV code system", () => {
+  const bundle = kbv14.applyAccidentRules(accidentBundle({ code: "2", day: "2026-12-01", company: "Werk", payorType: "UK", alternativeIk: "120591802" }));
+  assert.equal(coPayment(bundle), "1");
+  assert.equal(resource(bundle, "Coverage").type.coding[0].system, "https://fhir.kbv.de/CodeSystem/KBV_CS_FOR_Payor_Type_KBV");
+  assert.deepEqual(kbv14.validateAccident(bundle), []);
+  assert.equal(kbv14.getAccidentData(prepareBundleForSigning(bundle)).alternativeIk, "120591802");
+});
+
+test("ordinary accident: co-payment stays, payor type GKV keeps the German code system", () => {
+  const bundle = kbv14.applyAccidentRules(accidentBundle({ code: "1", day: "2026-12-01" }));
+  assert.equal(coPayment(bundle), "0");
+  assert.equal(resource(bundle, "Coverage").type.coding[0].system, "http://fhir.de/CodeSystem/versicherungsart-de-basis");
+  assert.deepEqual(kbv14.validateAccident(bundle), []);
+});
+
+test("SER and payor type BG are free of co-payment", () => {
+  const ser = accidentBundle();
+  resource(ser, "MedicationRequest").extension.find(row => row.url.endsWith("KBV_EX_FOR_SER")).valueBoolean = true;
+  assert.equal(coPayment(kbv14.applyAccidentRules(ser)), "1");
+  assert.equal(coPayment(kbv14.applyAccidentRules(accidentBundle({ payorType: "BG" }))), "1");
+});
+
+test("only the accident elements allowed for the Unfallkennzeichen are transmitted", () => {
+  const disease = accidentBundle({ code: "4", day: "2026-12-01", company: "Werk", payorType: "BG", alternativeIk: "120591802" });
+  assert.deepEqual(accidentParts(kbv14.applyAccidentRules(disease)), ["Unfallkennzeichen"]);
+  const accident = accidentBundle({ code: "1", day: "2026-12-01", company: "Werk" });
+  assert.deepEqual(accidentParts(kbv14.applyAccidentRules(accident)), ["Unfallkennzeichen", "Unfalltag"]);
+  // the alternative IK is kept while editing and removed before signing if it must not be transmitted
+  const gkv = accidentBundle({ code: "1", day: "2026-12-01", alternativeIk: "120591802" });
+  assert.equal(kbv14.getAccidentData(kbv14.applyAccidentRules(gkv)).alternativeIk, "120591802");
+  assert.equal(kbv14.getAccidentData(prepareBundleForSigning(gkv)).alternativeIk, undefined);
+  assert.equal(resource(gkv, "Coverage").payor[0].identifier.extension, undefined);
+});
+
+test("accident validation", () => {
+  const fields = (options) => kbv14.validateAccident(accidentBundle(options)).map(error => error.field);
+  assert.deepEqual(fields({ code: "2", day: "2026-12-01", company: "Werk" }), ["coverage-payor-type"]);
+  assert.deepEqual(fields({ payorType: "BG" }), ["coverage-payor-type"]);
+  assert.deepEqual(fields({ code: "4", payorType: "BG" }), ["coverage-alternative-iknr"]);
+  assert.deepEqual(fields({ code: "4", payorType: "BG", alternativeIk: "12345" }), ["coverage-alternative-iknr"]);
+  assert.deepEqual(fields({ code: "1", day: "" }), ["Unfalltag"]);
+  assert.deepEqual(fields({ code: "1", day: "2026-12-08" }), ["Unfalltag"]);
+  assert.deepEqual(fields({ code: "1", day: "2026-12-7" }), []);
+  assert.deepEqual(fields({ code: "2", day: "2026-12-01", company: " ", payorType: "UK", alternativeIk: "120591802" }), ["unfallbetrieb"]);
+  assert.deepEqual(fields({}), []);
+});

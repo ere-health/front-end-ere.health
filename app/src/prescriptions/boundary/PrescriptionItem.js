@@ -128,15 +128,18 @@ class Prescription extends BElement {
                   code: unfallkennzeichen
                 }
               },
-              {
-                url: 'Unfalltag',
-                valueDate: ''
-              }
             ]
           };
+      // KBV TA e16A Tabelle 42 ID 74: the day of the accident is only given for an accident (1, 2)
+      if(unfallkennzeichen == "1" || unfallkennzeichen == "2") {
+        accidentExtension.extension.push({
+                url: 'Unfalltag',
+                valueDate: ''
+            });
+      }
       if(unfallkennzeichen == "2") {
         accidentExtension.extension.push({
-                url: 'unfallbetrieb',
+                url: 'Unfallbetrieb',
                 valueString: ''
             });
       }
@@ -362,6 +365,18 @@ class Prescription extends BElement {
                   <label for="arbeitsunfall">${i18n("IndustrialAccident")}</label>
                   <span class="checkmark" @click="${() => document.getElementById("arbeitsunfall").click()}"></span>
                 </li>
+                <li class="art-list-item">
+                  <input
+                    type     = "checkbox"
+                    id       = "berufskrankheit"
+                    value    = "Berufskrankheit"
+                    name     = "occupationalDisease"
+                    .checked = "${_psp.read("entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident]") && _psp.read("entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?Unfallkennzeichen].valueCoding.code") == "4"}"
+                    @change  = "${(_) => this.toggleAccident("4", _.target.checked)}"
+                  />
+                  <label for="berufskrankheit">${i18n("OccupationalDisease")}</label>
+                  <span class="checkmark" @click="${() => document.getElementById("berufskrankheit").click()}"></span>
+                </li>
               </ul>
 
               <div class="collect-information">
@@ -383,7 +398,7 @@ class Prescription extends BElement {
                       value  = "${_psp.read("entry[resource.resourceType?Coverage].resource.type.coding[0].code", "")}"
                       @keyup = "${_ => this.onUserInput(_, "entry[resource.resourceType?Coverage].resource.type.coding[0].code")}"
                       style  = "width: 18%;"
-                      placehoder="GKV, PKV, BG, SEL, SOZ, GPV, PPV, BEI, UK"
+                      placeholder="GKV, PKV, BG, SEL, SOZ, GPV, PPV, BEI, UK, SKT"
                     />
                   </div>
 
@@ -556,16 +571,31 @@ class Prescription extends BElement {
 
                   <div class="form-group">
                     <div class="input-wrapper">
+                      <label for="coverage-alternative-iknr">${i18n("AccidentInsuranceId")}</label>
+                      <input
+                        ?disabled="${!["BG", "UK"].includes(_psp.read("entry[resource.resourceType?Coverage].resource.type.coding[0].code", ""))}"
+                        type   = "text"
+                        id     = "coverage-alternative-iknr"
+                        name   = "coverage-alternative-iknr"
+                        value  = "${_psp.read("entry[resource.resourceType?Coverage].resource.payor[0].identifier.extension[url?KBV_EX_FOR_Alternative_IK].valueIdentifier.value", "")}"
+                        @keyup = "${_ => this.onUserInput(_, "coverage-alternative-iknr")}"
+                       />
+                      <span class="long-border"></span>
+                    </div>
+                  </div>
+
+                  <div class="form-group">
+                    <div class="input-wrapper">
                       <label for="unfallbetrieb"
                         >${i18n("AccidentCompanyNum")}</label
                       >
                       <input
-                        ?disabled="${_psp.read("entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?unfallbetrieb].valueString") === undefined}"
+                        ?disabled="${_psp.read("entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?Unfallbetrieb].valueString") === undefined}"
                         type   = "text"
                         id     = "unfallbetrieb"
                         name   = "unfallbetrieb"
-                        value  = "${_psp.read("entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?unfallbetrieb].valueString", "")}"
-                        @keyup = "${_ => this.onUserInput(_, "entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?unfallbetrieb].valueString")}"
+                        value  = "${_psp.read("entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?Unfallbetrieb].valueString", "")}"
+                        @keyup = "${_ => this.onUserInput(_, "entry[resource.resourceType?MedicationRequest].resource.extension[url?KBV_EX_FOR_Accident].extension[url?Unfallbetrieb].valueString")}"
                        />
                     </div>
                   </div>
@@ -579,10 +609,10 @@ class Prescription extends BElement {
                     type   = "checkbox"
                     id     = "bvg"
                     name   = "bvg"
-                    .checked = "${_psp.read("entry[resource.resourceType=MedicationRequest].resource.extension[url?KBV_EX_ERP_BVG].valueBoolean")}"
-                    @change  = "${_ => updatePrescription("bvg", _.target.checked, "entry[resource.resourceType=MedicationRequest].resource.extension[url?KBV_EX_ERP_BVG].valueBoolean", undefined, undefined, this.state.selectedPrescription.prescriptions.length)}"
+                    .checked = "${_psp.read("entry[resource.resourceType=MedicationRequest].resource.extension[url?KBV_EX_FOR_SER].valueBoolean")}"
+                    @change  = "${_ => updatePrescription("bvg", _.target.checked, "entry[resource.resourceType=MedicationRequest].resource.extension[url?KBV_EX_FOR_SER].valueBoolean", undefined, undefined, this.state.selectedPrescription.prescriptions.length)}"
                   />
-                  <label for="bvg">BVG</label>
+                  <label for="bvg">SER (BVG)</label>
                   <span class="checkmark" @click="${() => document.getElementById("bvg").click()}"></span>
                 </li>
                 <li class="art-list-item">

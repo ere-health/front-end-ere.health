@@ -726,6 +726,9 @@ export function validateMedication(values) {
 
   check(!/^[1-9][0-9]{0,5}$/.test(String(values.dispenseQuantity ?? '').trim()),
       'Die Anzahl der Packungen muss eine ganze Zahl größer als 0 sein');
+  // KBV TA e16A, Tabelle 42: ID 108 Dosieranweisung 1..500, ID 111/124 Menge 1..7
+  check(tooLong(values.dosageInstruction, 500), 'Die Dosieranweisung darf höchstens 500 Zeichen lang sein');
+  check(tooLong(values.amountNumeratorValue, 7), 'Die Packungsgröße bzw. Gesamtmenge darf höchstens 7 Zeichen lang sein');
 
   switch (values.profile) {
     case MedicamentProfilePZN.profile:
@@ -750,10 +753,14 @@ export function validateMedication(values) {
         check(!isPositiveNumber(ingredient.strengthNumeratorValue) || isBlank(ingredient.strengthNumeratorUnit) || tooLong(ingredient.strengthNumeratorUnit, 15),
             'Die Wirkstärke muss mit Zahlenwert und Maßeinheit (höchstens 15 Zeichen) angegeben werden');
         check(tooLong(ingredient.strengthDenominatorUnit, 15), 'Die Bezugseinheit der Wirkstärke darf höchstens 15 Zeichen lang sein');
+        check(tooLong(ingredient.strengthNumeratorValue, 15) || tooLong(ingredient.strengthDenominatorValue, 15),
+            'Die Zahlenwerte der Wirkstärke dürfen höchstens 15 Zeichen lang sein');
       });
       break;
     case MedicamentProfileCompounding.profile: {
       check(tooLong(values.medicationText, 70), 'Der Name der Rezeptur darf höchstens 70 Zeichen lang sein');
+      // KBV TA e16A P36-26 / Tabelle 42 ID 106: a compounding prescription needs a dosage (Gebrauchsanweisung)
+      check(isBlank(values.dosageInstruction), 'Für eine Rezeptur muss die Gebrauchsanweisung (Dosierung) angegeben werden');
       checkForm();
       check(!hasAmount || isBlank(values.amountNumeratorUnit) || tooLong(values.amountNumeratorUnit, 12),
           'Die Gesamtmenge der Rezeptur muss mit Zahlenwert und Einheit (höchstens 12 Zeichen) angegeben werden');

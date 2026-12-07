@@ -23,7 +23,7 @@ import {
   updateMedicationLine,
 } from "../../components/popup/boundary/MedicamentProfile.js"
 import { Mapper } from "../../libs/helper/Mapper.js";
-import { prepareBundleForSigning, getDosageText } from "./Kbv14.js";
+import { prepareBundleForSigning, setIssueDateToToday, getDosageText, applyAccidentRules, setAlternativeIk, validateAccident } from "./Kbv14.js";
 import { createReducer } from "../../libs/redux-toolkit.esm.js"
 import { settingsReducer }   from "../../components/settings/entity/SettingsReducer.js";
 import serverWebSocketActionForwarder from "../../prescriptions/boundary/websocket/ServerWebSocketActionForwarder.js";
@@ -252,12 +252,16 @@ export const prescriptions = createReducer(initialState, (builder) => {
             if(value) {
               medicationRequest.extension.push(value);
             }
+          } else if(name === 'coverage-alternative-iknr') {
+            setAlternativeIk(prescription, value);
             // Required values
           } else {
             if (key) {
               psp.write(key, value);
             }
           }
+          // KBV TA e16A P6-02 / P36-38: accident, payor type and co-payment depend on each other
+          applyAccidentRules(prescription);
           //state.selectedPrescription.prescriptions[] = _psp.mapObject;
           setPrescriptionInState(state, prescription);
         }
@@ -303,6 +307,8 @@ export const prescriptions = createReducer(initialState, (builder) => {
         for(let prescription of list) {
           // no substitution for ingredient prescriptions, KBV eRP 1.4: profile versions,
           // meta.versionId, dosage flag and generated dosage text
+          // KBV TA e16A P36-39: the date of issue is the date of the signature
+          setIssueDateToToday(prescription);
           prepareBundleForSigning(prescription);
         }
       }
@@ -778,6 +784,15 @@ export const prescriptions = createReducer(initialState, (builder) => {
   builder.addCase(ValidateAllFieldsInMainWindowAction, (state) => {
     const psp = new Mapper(state.selectedPrescription.prescriptions[0]);
 
+    // rules across several fields: accident, payor type and alternative IK (KBV TA e16A P36-38, Tabelle 42)
+    for (const fieldId of accidentErrorFields) {
+      delete state.currentValidationErrors[fieldId];
+      const element = document.getElementById(fieldId);
+      if (element) element.style.backgroundColor = "";
+    }
+    accidentErrorFields.clear();
+    const accidentErrors = validateAccident(state.selectedPrescription.prescriptions[0]);
+
     for (const [key, rule] of Object.entries(MainWindowValidationRules)) {
       try {
         let currentValue = document.getElementById(key).value.trim();
@@ -802,6 +817,16 @@ export const prescriptions = createReducer(initialState, (builder) => {
         console.log(e);
       }
     }
+
+    for (const { field, message } of accidentErrors) {
+      // an error of the field itself (e.g. a malformed date) takes precedence
+      if (state.currentValidationErrors[field]) continue;
+      state.currentValidationErrors[field] = message;
+      accidentErrorFields.add(field);
+      const element = document.getElementById(field);
+      if (element) element.style.backgroundColor = "yellow";
+    }
+    refreshErrorMessages(state.currentValidationErrors);
   });
   builder.addCase(sendToPharmacyAction, (state, { payload: { prescriptions: { prescriptions, patientEmail, surgeryDate } } }) => {
     const document = prescriptions.pdfDocument.content;
@@ -882,6 +907,9 @@ export const prescriptions = createReducer(initialState, (builder) => {
 
     return new Validator(data, rule, MainWindowErrorMessages[name]);
   }
+
+  // the fields that currently show an error of validateAccident
+  const accidentErrorFields = new Set();
 
   const refreshErrorMessages = (currentErrors) => {
     document.getElementById("error-messages").innerHTML = "";

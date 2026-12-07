@@ -142,8 +142,170 @@ export function upgradeBundleToKbv14(bundle) {
 }
 
 /**
+ * KBV TA e16A P36-39: the date of issue has to be the date of the signature. Sets
+ * MedicationRequest.authoredOn to the current date in German time if it differs.
+ * Modifies and returns the given bundle.
+ */
+export function setIssueDateToToday(bundle, now = new Date()) {
+  // the Swedish locale formats a date as YYYY-MM-DD
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(now);
+  for (const entry of bundle?.entry ?? []) {
+    const resource = entry.resource;
+    if (resource?.resourceType === "MedicationRequest" && String(resource.authoredOn ?? "").substring(0, 10) !== today) {
+      resource.authoredOn = today;
+    }
+  }
+  return bundle;
+}
+
+const URL_ACCIDENT = "https://fhir.kbv.de/StructureDefinition/KBV_EX_FOR_Accident";
+const URL_ALTERNATIVE_IK = "https://fhir.kbv.de/StructureDefinition/KBV_EX_FOR_Alternative_IK";
+const URL_SER = "https://fhir.kbv.de/StructureDefinition/KBV_EX_FOR_SER";
+const URL_CO_PAYMENT = "https://fhir.kbv.de/StructureDefinition/KBV_EX_FOR_StatusCoPayment";
+const SYSTEM_CO_PAYMENT = "https://fhir.kbv.de/CodeSystem/KBV_CS_FOR_StatusCoPayment";
+const SYSTEM_PAYOR_TYPE_DE = "http://fhir.de/CodeSystem/versicherungsart-de-basis";
+const SYSTEM_PAYOR_TYPE_KBV = "https://fhir.kbv.de/CodeSystem/KBV_CS_FOR_Payor_Type_KBV";
+const SYSTEM_IKNR = "http://fhir.de/sid/arge-ik/iknr";
+// the payor types that are only part of the KBV code system
+const PAYOR_TYPES_KBV = ["UK", "SKT"];
+// payor types of the German statutory accident insurance (DGUV)
+const PAYOR_TYPES_DGUV = ["BG", "UK"];
+// Unfallkennzeichen: 1 Unfall, 2 Arbeitsunfall (Berufsgenossenschaft/Unfallkasse), 4 Berufskrankheit
+const ACCIDENT_CODES_DGUV = ["2", "4"];
+
+const findResourceOfType = (bundle, resourceType) =>
+  (bundle?.entry ?? []).map(entry => entry.resource).find(resource => resource?.resourceType === resourceType);
+
+/**
+ * The accident data of a prescription as plain values, see KBV TA e16A Tabelle 42 ID 7, 9, 73-75, 77.
+ * `day`, `company` and `alternativeIk` are undefined if the element is not present.
+ */
+export function getAccidentData(bundle) {
+  const medicationRequest = findResourceOfType(bundle, "MedicationRequest");
+  const coverage = findResourceOfType(bundle, "Coverage");
+  const accident = medicationRequest?.extension?.find(row => row.url === URL_ACCIDENT);
+  const part = (url) => accident?.extension?.find(row => row.url === url);
+  const code = part("Unfallkennzeichen")?.valueCoding?.code;
+  const payorType = coverage?.type?.coding?.[0]?.code;
+  return {
+    code: code === undefined ? undefined : String(code),
+    day: part("Unfalltag")?.valueDate,
+    company: part("Unfallbetrieb")?.valueString,
+    payorType,
+    alternativeIk: coverage?.payor?.[0]?.identifier?.extension?.find(row => row.url === URL_ALTERNATIVE_IK)?.valueIdentifier?.value,
+    ser: medicationRequest?.extension?.find(row => row.url === URL_SER)?.valueBoolean === true,
+    coPayment: medicationRequest?.extension?.find(row => row.url === URL_CO_PAYMENT)?.valueCoding?.code,
+    authoredOn: medicationRequest?.authoredOn,
+    isDguvAccident: ACCIDENT_CODES_DGUV.includes(String(code)),
+    isDguvPayor: PAYOR_TYPES_DGUV.includes(payorType)
+  };
+}
+
+/** Sets or removes (empty value) the IK of the accident insurance, Coverage.payor.identifier.extension:alternativeID */
+export function setAlternativeIk(bundle, value) {
+  const coverage = findResourceOfType(bundle, "Coverage");
+  const identifier = coverage?.payor?.[0]?.identifier;
+  if (!identifier) return;
+  const extension = (identifier.extension ?? []).filter(row => row.url !== URL_ALTERNATIVE_IK);
+  if (value !== undefined && value !== null) {
+    extension.push({ url: URL_ALTERNATIVE_IK, valueIdentifier: { system: SYSTEM_IKNR, value: String(value).trim() } });
+  }
+  if (extension.length > 0) identifier.extension = extension;
+  else delete identifier.extension;
+}
+
+/**
+ * Keeps accident, payor and co-payment consistent, KBV TA e16A P6-02, P36-38 and Tabelle 42:
+ * - an accident at work or an occupational disease (Unfallkennzeichen 2 or 4), SER and a payor
+ *   of type BG or UK are free of co-payment (Zuzahlungsstatus 1)
+ * - Unfalltag is only transmitted for Unfallkennzeichen 1 and 2, Unfallbetrieb only for 2
+ * - the alternative IK is only transmitted for a payor of type BG or UK with Unfallkennzeichen 2 or 4
+ *   (it is removed before signing only)
+ * - the payor types UK and SKT belong to the KBV code system, all others to the German base code system
+ * With `removeEmpty` (before signing) elements without a value are removed as well.
+ * Modifies and returns the given bundle.
+ */
+export function applyAccidentRules(bundle, { removeEmpty = false } = {}) {
+  const medicationRequest = findResourceOfType(bundle, "MedicationRequest");
+  const coverage = findResourceOfType(bundle, "Coverage");
+  if (!medicationRequest) return bundle;
+  const data = getAccidentData(bundle);
+  const isBlank = (value) => value === undefined || value === null || String(value).trim() === "";
+
+  const accident = medicationRequest.extension?.find(row => row.url === URL_ACCIDENT);
+  if (accident) {
+    const allowed = (row) => {
+      if (row.url === "Unfalltag") return ["1", "2"].includes(data.code) && !(removeEmpty && isBlank(row.valueDate));
+      if (row.url === "Unfallbetrieb") return data.code === "2" && !(removeEmpty && isBlank(row.valueString));
+      return true;
+    };
+    accident.extension = (accident.extension ?? []).filter(allowed);
+  }
+
+  const payorCoding = coverage?.type?.coding?.[0];
+  if (payorCoding?.code) {
+    payorCoding.system = PAYOR_TYPES_KBV.includes(payorCoding.code) ? SYSTEM_PAYOR_TYPE_KBV : SYSTEM_PAYOR_TYPE_DE;
+  }
+  // while editing the value is kept, so that the fields can be filled in any order
+  if (removeEmpty && data.alternativeIk !== undefined
+      && (!(data.isDguvAccident && data.isDguvPayor) || isBlank(data.alternativeIk))) {
+    setAlternativeIk(bundle, undefined);
+  }
+
+  if (data.isDguvAccident || data.isDguvPayor || data.ser) {
+    const coPayment = medicationRequest.extension?.find(row => row.url === URL_CO_PAYMENT);
+    if (coPayment) {
+      coPayment.valueCoding = { ...(coPayment.valueCoding ?? {}), system: SYSTEM_CO_PAYMENT, code: "1" };
+    } else {
+      medicationRequest.extension = [...(medicationRequest.extension ?? []),
+        { url: URL_CO_PAYMENT, valueCoding: { system: SYSTEM_CO_PAYMENT, code: "1" } }];
+    }
+  }
+  return bundle;
+}
+
+/**
+ * Checks accident, payor and co-payment of a prescription against KBV TA e16A P36-38 and Tabelle 42.
+ * @returns {{field: string, message: string}[]} the id of the input field and the message for the user
+ */
+export function validateAccident(bundle) {
+  const data = getAccidentData(bundle);
+  const errors = [];
+  const isBlank = (value) => value === undefined || value === null || String(value).trim() === "";
+  if (data.isDguvAccident && !data.isDguvPayor) {
+    errors.push({ field: "coverage-payor-type",
+      message: "Bei einem Arbeitsunfall oder einer Berufskrankheit muss der Kostenträgertyp BG oder UK sein." });
+  }
+  if (!data.isDguvAccident && data.isDguvPayor) {
+    errors.push({ field: "coverage-payor-type",
+      message: "Der Kostenträgertyp BG oder UK ist nur bei einem Arbeitsunfall oder einer Berufskrankheit zulässig." });
+  }
+  if (data.isDguvAccident && data.isDguvPayor && !/^[0-9]{9}$/.test(String(data.alternativeIk ?? "").trim())) {
+    errors.push({ field: "coverage-alternative-iknr",
+      message: "Das IK des Unfallversicherungsträgers muss mit genau 9 Ziffern angegeben werden." });
+  }
+  if (["1", "2"].includes(data.code)) {
+    // the main window accepts dates like 2026-7-1
+    const normalize = (date) => String(date ?? "").trim().substring(0, 10).split("-")
+      .map((part, index) => part.padStart(index === 0 ? 4 : 2, "0")).join("-");
+    const day = normalize(data.day);
+    const authoredOn = data.authoredOn ? normalize(data.authoredOn) : "";
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)) {
+      errors.push({ field: "Unfalltag", message: "Bei einem Unfall muss der Unfalltag angegeben werden." });
+    } else if (authoredOn !== "" && day > authoredOn) {
+      errors.push({ field: "Unfalltag", message: "Der Unfalltag darf nicht nach dem Ausstellungsdatum liegen." });
+    }
+  }
+  if (data.code === "2" && isBlank(data.company)) {
+    errors.push({ field: "unfallbetrieb", message: "Bei einem Arbeitsunfall muss der Unfallbetrieb angegeben werden." });
+  }
+  return errors;
+}
+
+/**
  * Last step before a bundle is sent to be signed: an ingredient prescription has no
- * substitution (aut idem), and the bundle is brought into the KBV 1.4 shape.
+ * substitution (aut idem), accident, payor and co-payment are made consistent,
+ * and the bundle is brought into the KBV 1.4 shape.
  * Modifies and returns the given bundle, so pass a copy.
  */
 export function prepareBundleForSigning(bundle) {
@@ -153,5 +315,6 @@ export function prepareBundleForSigning(bundle) {
   if (medicationRequest && medication?.resource?.meta?.profile?.[0]?.includes("KBV_PR_ERP_Medication_Ingredient")) {
     delete medicationRequest.resource.substitution;
   }
+  applyAccidentRules(bundle, { removeEmpty: true });
   return upgradeBundleToKbv14(bundle);
 }
