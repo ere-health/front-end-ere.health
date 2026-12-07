@@ -116,6 +116,21 @@ export function upgradeBundleToKbv14(bundle) {
       } else {
         setFreeTextDosage(resource, getDosageText(resource));
       }
+      // the number of packages has a unit, a UCUM system and code are not allowed
+      const quantity = resource.dispenseRequest?.quantity;
+      if (quantity) {
+        quantity.unit = quantity.unit ?? "Packung";
+        delete quantity.system;
+        delete quantity.code;
+      }
+    }
+    if (resource.resourceType === "Patient") {
+      // KBV FOR 1.3: the identifier of a statutory insured patient is of type KVZ10
+      for (const coding of (resource.identifier ?? []).flatMap(identifier => identifier.type?.coding ?? [])) {
+        if (coding.system === "http://fhir.de/CodeSystem/identifier-type-de-basis" && coding.code === "GKV") {
+          coding.code = "KVZ10";
+        }
+      }
     }
     if (resource.resourceType === "Medication"
       && resource.meta.profile?.[0]?.includes("KBV_PR_ERP_Medication_PZN")) {
@@ -124,4 +139,19 @@ export function upgradeBundleToKbv14(bundle) {
     }
   }
   return bundle;
+}
+
+/**
+ * Last step before a bundle is sent to be signed: an ingredient prescription has no
+ * substitution (aut idem), and the bundle is brought into the KBV 1.4 shape.
+ * Modifies and returns the given bundle, so pass a copy.
+ */
+export function prepareBundleForSigning(bundle) {
+  const entries = bundle?.entry ?? [];
+  const medication = entries.find(row => row.resource?.resourceType === "Medication");
+  const medicationRequest = entries.find(row => row.resource?.resourceType === "MedicationRequest");
+  if (medicationRequest && medication?.resource?.meta?.profile?.[0]?.includes("KBV_PR_ERP_Medication_Ingredient")) {
+    delete medicationRequest.resource.substitution;
+  }
+  return upgradeBundleToKbv14(bundle);
 }

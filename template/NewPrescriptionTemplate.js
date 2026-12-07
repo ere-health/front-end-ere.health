@@ -3,9 +3,10 @@ export const NewPrescriptionTemplate = `
   "resourceType": "Bundle",
   "id": "$BUNDLE_ID",
   "meta": {
+    "versionId": "1",
     "lastUpdated": "$LAST_UPDATED",
     "profile": [
-      "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Bundle|1.3"
+      "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Bundle|1.4"
     ]
   },
   "identifier": {
@@ -21,8 +22,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "Composition",
         "id": "$COMPOSITION_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Composition|1.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Composition|1.4"
           ]
         },
         "extension": [
@@ -104,8 +106,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "MedicationRequest",
         "id": "$MEDICATION_REQUEST_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Prescription|1.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Prescription|1.4"
           ]
         },
         "extension": [
@@ -132,6 +135,10 @@ export const NewPrescriptionTemplate = `
                 "valueBoolean": false
               }
             ]
+          },
+          {
+            "url": "https://fhir.kbv.de/StructureDefinition/KBV_EX_ERP_DosageFlag",
+            "valueBoolean": false
           }
         ],
         "status": "active",
@@ -151,22 +158,10 @@ export const NewPrescriptionTemplate = `
             "reference": "Coverage/$COVERAGE_ID"
           }
         ],
-        "dosageInstruction": [
-          {
-            "extension": [
-              {
-                "url": "https://fhir.kbv.de/StructureDefinition/KBV_EX_ERP_DosageFlag",
-                "valueBoolean": true
-              }
-            ],
-            "text": ""
-          }
-        ],
         "dispenseRequest": {
           "quantity": {
             "value": 1,
-            "system": "http://unitsofmeasure.org",
-            "code": "{Package}"
+            "unit": "Packung"
           }
         },
         "substitution": {
@@ -180,8 +175,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "Medication",
         "id": "$MEDICATION_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_PZN|1.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_PZN|1.4"
           ]
         },
         "extension": [
@@ -228,7 +224,17 @@ export const NewPrescriptionTemplate = `
               "code": "TAB"
             }
           ]
-        }
+        },
+        "ingredient": [
+          {
+            "itemCodeableConcept": {
+              "extension": [ { "url": "http://hl7.org/fhir/StructureDefinition/data-absent-reason", "valueCode": "unknown" } ]
+            },
+            "strength": {
+              "extension": [ { "url": "http://hl7.org/fhir/StructureDefinition/data-absent-reason", "valueCode": "unknown" } ]
+            }
+          }
+        ]
       }
     },
     {
@@ -237,8 +243,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "Patient",
         "id": "$PATIENT_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Patient|1.0.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Patient|1.3"
           ]
         },
         "identifier": [
@@ -247,7 +254,7 @@ export const NewPrescriptionTemplate = `
               "coding": [
                 {
                   "system": "http://fhir.de/CodeSystem/identifier-type-de-basis",
-                  "code": "GKV"
+                  "code": "KVZ10"
                 }
               ]
             },
@@ -304,8 +311,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "Practitioner",
         "id": "$PRACTITIONER_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Practitioner|1.0.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Practitioner|1.3"
           ]
         },
         "identifier": [
@@ -368,8 +376,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "Organization",
         "id": "$ORGANIZATION_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Organization|1.0.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Organization|1.3"
           ]
         },
         "name": "",
@@ -423,8 +432,9 @@ export const NewPrescriptionTemplate = `
         "resourceType": "Coverage",
         "id": "$COVERAGE_ID",
         "meta": {
+          "versionId": "1",
           "profile": [
-            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Coverage|1.0.3"
+            "https://fhir.kbv.de/StructureDefinition/KBV_PR_FOR_Coverage|1.3"
           ]
         },
         "extension": [

@@ -24,6 +24,7 @@ import {
     MedicamentProfileIngredient,
     MedicamentProfileCompounding,
     CompoundingIngredientItem,
+    validateMedication,
 } from "./MedicamentProfile.js";
 import { initialPath } from "../../../libs/helper/helper.js";
 
@@ -140,6 +141,25 @@ export class MedicamentEditPopup extends BElement {
         updatePopupEditMedikament({collection, index, field:fieldnameCode}, code);
         updatePopupEditMedikament({collection, index, field:fieldnameText}, label);
     } 
+
+    // checks the rules of the chosen medication type before the medication is written to the prescription
+    onSave(event) {
+        const errors = validateMedication(this.state);
+        const errorMessages = document.getElementById(`${this.popupName}-error-messages`);
+        errorMessages.innerHTML = "";
+        if (errors.length > 0) {
+            // keep the popup open
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            errors.forEach(error => {
+                const line = document.createElement("div");
+                line.textContent = error;
+                errorMessages.appendChild(line);
+            });
+            return;
+        }
+        savePopupEditMedikament();
+    }
 
     removeCompoundingIngredientItem(event) {
         event.preventDefault();
@@ -261,7 +281,7 @@ export class MedicamentEditPopup extends BElement {
                     Abbrechen
                 </button>
                 <button data-modal-target-processing="#processing" 
-                        @click="${() => savePopupEditMedikament()}" 
+                        @click="${(_) => this.onSave(_)}" 
                         class="ok-next" 
                         id="${this.popupName}-save-button">
                     Speichern
@@ -520,7 +540,7 @@ export class MedicamentEditPopup extends BElement {
         </div>
         <div class="fieldRow">
             <!-- Strength field group -->
-            ${this.getStrengthView(item, collection, index)}
+            ${this.getStrengthView(item, collection, index, true)}
         </div>
         `;
     }
@@ -764,7 +784,7 @@ export class MedicamentEditPopup extends BElement {
         `;
     }
 
-    getStrengthView(item, collection,index) { 
+    getStrengthView(item, collection, index, withDenominatorUnit = false) { 
         let name = "";
         return html`
         <!-- strengthNumeratorValue -->
@@ -810,9 +830,33 @@ export class MedicamentEditPopup extends BElement {
             <input id="${this.popupName}-${this.getIndexedName(collection,index,name="strengthNumUnitCode")}"
                 name="${this.getIndexedName(collection,index,name)}" 
                 type="hidden"
-                .value="${this.state?.[name] ?? ""}"
+                .value="${item?.[name] ?? ""}"
             >
-        </div>            
+        </div>
+        ${withDenominatorUnit ? html`
+        <!-- strengthDenominatorUnit: the unit the strength refers to, e.g. 20 mg pro Stück -->
+        <div style="display:flex; flex-direction:row; align-items:center; flex-grow: 0.1; padding: 7px;margin-top:5px">
+            <label for="${this.popupName}-${this.getIndexedName(collection,index,name="strengthDenominatorUnit")}"
+                   style="padding-right: 7px;">pro</label>
+            <input id="${this.popupName}-${this.getIndexedName(collection,index,name)}"
+                name="${this.getIndexedName(collection,index,name)}"
+                type="text"
+                placeholder="Bezugseinheit"
+                .value="${item?.[name] ?? ""}"
+                list="drugUnitOfMeasures"
+                @change="${_ => this.onUserInputValidateAndStore(_)}"
+                style="height        : 56px;
+                        background    : #E4E4E44D;
+                        border-radius : 4px;
+                        border        : none;
+                        width         : 100%;
+                        font-family   : Quicksand;
+                        font-style    : normal;
+                        font-weight   : 500;
+                        font-size     : 18px;
+                        line-height   : 22px;"
+            >
+        </div>` : ""}
         `;
     }
 }

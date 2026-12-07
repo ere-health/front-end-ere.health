@@ -6,7 +6,10 @@ export const FIELD_MEDICATION_CATEGORY = [
 export const FIELD_DRUG_UOM = [
   { value: "",          label: "" },
   { value: "{Package}", label: "Paket" },
-  { value: "{tbl}",     label: "Tablette" }
+  { value: "{tbl}",     label: "Tablette" },
+  { value: "",          label: "Stück" },
+  { value: "",          label: "ml" },
+  { value: "",          label: "g" }
 ];
 export const FIELD_STATUS_VERSICHERTENART = [
   { value: "1", label: "Mitglieder" },

@@ -61,6 +61,12 @@ export const updatePrescription = (name, value, key, statePath, index, amountOfB
     }
 }
 
+// a value edited directly in a medication line of the prescription (name, PZN, dosage)
+export const updateMedicationLineAction = createAction("updateMedicationLineAction");
+export const updateMedicationLine = (index, field, value) => {
+    store.dispatch(updateMedicationLineAction({index, field, value}));
+}
+
 export const addSignedAction = createAction("addSignedAction");
 export const addSigned = (bundles) => {
     store.dispatch(addSignedAction(bundles));

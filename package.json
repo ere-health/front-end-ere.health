@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "jest"
+    "test": "node --test \"__tests__/*.test.mjs\"",
+    "update-fixtures": "node __tests__/kbv14/updateFixtures.mjs"
   },
   "type": "commonjs",
   "repository": {

@@ -72,10 +72,11 @@ export const PractIdPopupValidationRules = {
 };
 
 export const MedicPopupValidationRules = {    
-    'pznText':           ['required', 'regex:/^.{1,50}$/'],
-    'pznCode':           ['required', 'regex:/^[0-9]{6,8}$/'],
-    'dosageInstruction': ['regex:/^.{1,50}$/'],
-    'dispenseQuantity':  ['regex:/^[0-9]{1,3}$/']
+    // limits of the KBV eRP 1.4 profiles, rules across several fields: validateMedication()
+    'pznText':           ['required', 'regex:/^.{1,100}$/'],
+    'pznCode':           ['regex:/^[0-9]{8}$/'],
+    'dosageInstruction': ['regex:/^.{1,500}$/'],
+    'dispenseQuantity':  ['regex:/^[1-9][0-9]{0,5}$/']
 };
 
 export const PopupRules = {
@@ -232,17 +233,17 @@ export const PractIdErrorMessages = {
 export const MedicPopupErrorMessages = {
     'pznText': {
         required: 'Der Medikamentenname muss angegeben werden',
-        regex: 'Der Medikamentenname muss zwischen 1 bis 50 Buchstaben lang sein'
+        regex: 'Der Medikamentenname muss zwischen 1 bis 100 Zeichen lang sein'
     },
     'pznCode' : {
         required: 'Die PZN muss vorhanden sein',
-        regex: 'Die PZN muss zwischen 6 und 8 Ziffern land sein'
+        regex: 'Die PZN muss aus genau 8 Ziffern bestehen'
     },
     'dosageInstruction' : {
-        regex: 'Die Dosierungsanweisung muss zwischen 1 bis 50 Buchstaben lang sein'
+        regex: 'Die Dosierungsanweisung muss zwischen 1 bis 500 Zeichen lang sein'
     },
     'dispenseQuantity': {
-        regex: 'Die Anzahl des Medikaments muss zwischen 1 und 3 Ziffern lang sein'
+        regex: 'Die Anzahl der Packungen muss eine ganze Zahl größer als 0 sein'
     }
 };
 

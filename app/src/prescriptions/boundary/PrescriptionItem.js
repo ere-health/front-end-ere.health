@@ -16,6 +16,7 @@ import {
   updatePrescription,
   addMedicationLine,
   removeMedicationLine,
+  updateMedicationLine,
   addValidationErrorForMainWindow,
   removeValidationErrorForMainWindow,
   ValidateAllFieldsInMainWindow,
@@ -25,6 +26,8 @@ import {
 } from "../../prescriptions/control/UnsignedPrescriptionControl.js";
 import { initialPath } from "../../libs/helper/helper.js";
 import { Mapper } from "../../libs/helper/Mapper.js";
+import { MedicamentProfile, getMedicationDisplayText, getMedicationPzn } from "../../components/popup/boundary/MedicamentProfile.js";
+import { getDosageText } from "../entity/Kbv14.js";
 import { MainWindowValidationRules, MainWindowErrorMessages } from "./ValidationRules.js";
 
 function getFromRes(source, resourceType, key) {
@@ -632,6 +635,8 @@ class Prescription extends BElement {
                   (oEntry) => oEntry.resource.resourceType === "MedicationRequest"
                 )[0].resource;
 
+                const medicationProfile = MedicamentProfile.getProfileFromFHIR({resource: medicationResource});
+
                 const p = new Mapper(this.state.selectedPrescription.prescriptions[medIndex]);
 
                 return html`
@@ -647,22 +652,25 @@ class Prescription extends BElement {
                           class       = "drug-name"
                           name        = "medicationText"
                           id          = "medicationText-${medIndex}"
-                          value       = "${medicationResource.code.text}"
-                          @keyup = "${_ => this.onUserInput(_, "entry[resource.resourceType?Medication].resource.code.text")}"
+                          .value      = "${getMedicationDisplayText(medicationResource)}"
+                          ?readonly   = "${medicationProfile === "Ingredient"}"
+                          title       = "${medicationProfile === "Ingredient" ? "Wirkstoffverordnung: bitte über den Bearbeiten-Knopf ändern" : ""}"
+                          @change = "${_ => updateMedicationLine(medIndex, "medicationText", _.target.value)}"
                           placeholder = ""
                         />
                         <input type="text" 
                           class="pzn"
                           id="pzn-${medIndex}"
-                          value="${medicationResource.code.coding[0].code}"
-                          @keyup="${_ => this.onUserInput(_, "entry[resource.resourceType?Medication].resource.code.coding[0].code")}" 
-                          placeholder="" 
+                          .value="${getMedicationPzn(medicationResource)}"
+                          ?readonly="${medicationProfile !== "PZN"}"
+                          @change="${_ => updateMedicationLine(medIndex, "pznCode", _.target.value)}" 
+                          placeholder="${medicationProfile === "PZN" ? "" : (MedicamentProfile.getType(medicationProfile)?.label ?? "")}" 
                         />
                         <input type="text" 
                           class="duration" 
                           id="dosage-instructions-${medIndex}"
-                          value="${medicationRequestResource.dosageInstruction != undefined && medicationRequestResource.dosageInstruction.length > 0 && medicationRequestResource.dosageInstruction[0].text != undefined ? medicationRequestResource.dosageInstruction[0].text : ""}"
-                          @keyup="${_ => this.onUserInput(_, "entry[resource.resourceType?Medication].resource.dosageInstruction[0].text")}"
+                          .value="${getDosageText(medicationRequestResource)}"
+                          @change="${_ => updateMedicationLine(medIndex, "dosageInstruction", _.target.value)}"
                           placeholder="" 
                         />
                         <input 

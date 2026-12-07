@@ -9,7 +9,7 @@ export const MedicationRequestPrescription = {
 
   getValuesFromFHIR: (medicationRequestFHIR) =>{
     return {
-      dispenseQuantity:  medicationRequestFHIR?.resource?.dispenseRequest?.quantity?.value ?? 0,
+      dispenseQuantity:  medicationRequestFHIR?.resource?.dispenseRequest?.quantity?.value ?? 1,
       dosageInstruction: getDosageText(medicationRequestFHIR?.resource),
     }
   },
@@ -26,7 +26,12 @@ export const MedicationRequestPrescription = {
     // KBV eRP 1.4: the dosage flag is an extension of the MedicationRequest and the free text
     // is accompanied by the generated dosage text extensions. This also applies to compounding
     // prescriptions (-erp-angabeKennzeichenDosierungRezepturTrue), patientInstruction is gone.
-    setFreeTextDosage(medicationRequestFHIR?.resource, dosageInstruction);
+    // An unchanged dosage is left alone, so that a structured dosage of an imported
+    // prescription is not turned into a free text.
+    const resource = medicationRequestFHIR?.resource;
+    const hasDosageFlag = resource?.extension?.some(row => row.url === MedicamentProfile.urlDosageFlag);
+    if (!hasDosageFlag || (dosageInstruction ?? '').trim() !== getDosageText(resource).trim())
+      setFreeTextDosage(resource, dosageInstruction);
   },
 }
 
@@ -271,21 +276,26 @@ export const MedicamentProfileIngredient = {
 
 // INGREDIENT.INGREDIENT ITEM
 const IngredientIngredientItem = {
+  defaultDenominatorUnit: 'Stück',
+
   getValuesFromFHIR : (ingredientFHIR) => {
     const values = {};
     Object.assign(values, IngredientIngredientItemCodeableConcept.getValuesFromFHIR(ingredientFHIR?.itemCodeableConcept));
     Object.assign(values, Strength.getValuesFromFHIR(ingredientFHIR?.strength));
+    // the unit the strength refers to ("20 mg pro Stück") is mandatory for ingredient prescriptions
+    values.strengthDenominatorUnit = values.strengthDenominatorUnit || IngredientIngredientItem.defaultDenominatorUnit;
     return values;
   },
 
   buildEmpty: () => IngredientIngredientItem.getValuesFromFHIR({}),
 
-  buildFHIR : ({askCode, askText, strengthNumeratorValue, strengthNumeratorUnit, strengthDenominatorValue}) => {
+  buildFHIR : ({askCode, askText, strengthNumeratorValue, strengthNumeratorUnit, strengthDenominatorValue, strengthDenominatorUnit}) => {
     return {
       // 1..1
       itemCodeableConcept: IngredientIngredientItemCodeableConcept.buildFHIR({askCode, askText}),
       // 1..1
-      strength: Strength.buildFHIR({strengthNumeratorValue, strengthNumeratorUnit, strengthDenominatorValue}),
+      strength: Strength.buildFHIR({strengthNumeratorValue, strengthNumeratorUnit, strengthDenominatorValue,
+                                    strengthDenominatorUnit: strengthDenominatorUnit || IngredientIngredientItem.defaultDenominatorUnit}),
     };
   }
 }
@@ -366,8 +376,8 @@ export const MedicamentProfileCompounding = {
               "coding": [ {
                 "system": "http://snomed.info/sct",
                 "version": "http://snomed.info/sct/11000274103/version/20240515",
-                "code": "373873005:860781008=362943005",
-                "display": "Pharmaceutical / biologic product (product) : Has product characteristic (attribute) = Manual method (qualifier value)"
+                "code": "1208954007",
+                "display": "Extemporaneous preparation (product)"
               } ]
             }
           },
@@ -539,12 +549,13 @@ const Strength = {
       strengthNumeratorUnit:    strengthFHIR?.numerator?.unit ?? '',
       strengthNumUnitCode:      strengthFHIR?.numerator?.code ?? '',
       strengthDenominatorValue: strengthFHIR?.denominator?.value ?? 1,
+      strengthDenominatorUnit:  strengthFHIR?.denominator?.unit ?? '',
     };
   },
 
   buildEmpty : () => Strength.getValuesFromFHIR({}),
 
-  buildFHIR : ({strengthText, strengthNumeratorValue, strengthNumeratorUnit, strengthNumUnitCode, strengthDenominatorValue}) => {
+  buildFHIR : ({strengthText, strengthNumeratorValue, strengthNumeratorUnit, strengthNumUnitCode, strengthDenominatorValue, strengthDenominatorUnit}) => {
     let fhir;
     if (strengthText)
       fhir = { 
@@ -555,8 +566,11 @@ const Strength = {
       fhir = {
         numerator:   { value: Number(strengthNumeratorValue), 
                        unit:  strengthNumeratorUnit },
-        denominator: { value: Number(strengthDenominatorValue), unit: strengthNumeratorUnit }
+        // the unit of the denominator is not allowed for compounding ingredients
+        denominator: { value: Number(strengthDenominatorValue) }
       }
+      if (strengthDenominatorUnit)
+        fhir.denominator.unit = strengthDenominatorUnit;
       // 0..1 Strength unit system and code
       // if (strengthNumUnitCode)
       //  Object.assign(fhir.numerator, {
@@ -633,4 +647,141 @@ export const MedicamentProfile = {
         }
     }
   },
+}
+
+/**
+ * Writes the values of the medication popup into a prescription bundle: the Medication is
+ * rebuilt for the chosen profile, the MedicationRequest keeps everything but quantity and dosage.
+ */
+const findResource = (bundle, resourceType) =>
+  bundle?.entry?.find(row=>row.resource?.resourceType==resourceType)?.resource;
+
+const strengthDisplayText = (strength) => {
+  const freeText = strength?.extension?.find(row=>row.url==='https://fhir.kbv.de/StructureDefinition/KBV_EX_ERP_Medication_Ingredient_Amount')?.valueString;
+  if (freeText) return freeText;
+  if (strength?.numerator?.value === undefined) return '';
+  return `${strength.numerator.value} ${strength.numerator.unit ?? ''}`.trim();
+}
+
+/**
+ * The name of a medication for the prescription overview. An ingredient prescription has
+ * no name, here (and for a compounding without name) the ingredients are listed.
+ */
+export function getMedicationDisplayText(medicationResource) {
+  if (medicationResource?.code?.text) return medicationResource.code.text;
+  return (medicationResource?.ingredient ?? [])
+    .map(ingredient => [ingredient.itemCodeableConcept?.text, strengthDisplayText(ingredient.strength)].filter(Boolean).join(' '))
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** The PZN of a medication, empty for all medications that are not prescribed by PZN. */
+export function getMedicationPzn(medicationResource) {
+  return medicationResource?.code?.coding?.find(row=>row.system==='http://fhir.de/CodeSystem/ifa/pzn')?.code ?? '';
+}
+
+/**
+ * Changes a value that is edited directly in the medication line of the prescription overview.
+ * A field the medication type does not have is left alone: the name of an ingredient
+ * prescription consists of its ingredients, only a PZN medication has a PZN.
+ */
+export function updateMedicationLine(bundle, field, value) {
+  const medication = findResource(bundle, 'Medication');
+  const profile = MedicamentProfile.getProfileFromFHIR({resource: medication});
+  switch (field) {
+    case 'medicationText':
+      if (profile === MedicamentProfileIngredient.profile || !medication?.code) break;
+      if (value) medication.code.text = value;
+      else delete medication.code.text;
+      break;
+    case 'pznCode':
+      if (profile === MedicamentProfilePZN.profile) medication.code.coding[0].code = value;
+      break;
+    case 'dosageInstruction':
+      setFreeTextDosage(findResource(bundle, 'MedicationRequest'), value);
+      break;
+  }
+  return bundle;
+}
+
+const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
+const tooLong = (value, max) => String(value ?? '').trim().length > max;
+const isPositiveNumber = (value) => !isBlank(value) && Number(value) > 0;
+
+/**
+ * Checks the values of the medication popup against the rules of the KBV eRP 1.4 profile
+ * of the chosen medication type that go beyond a single field.
+ * @returns {string[]} the messages for the user, empty if the medication can be saved
+ */
+export function validateMedication(values) {
+  const errors = [];
+  const check = (failed, message) => { if (failed) errors.push(message); };
+  const hasAmount = isPositiveNumber(values.amountNumeratorValue);
+  const checkAmountUnit = () => check(hasAmount && (isBlank(values.amountNumeratorUnit) || tooLong(values.amountNumeratorUnit, 12)),
+      'Zur Packungsgröße muss eine Einheit mit höchstens 12 Zeichen angegeben werden');
+  const checkNormgroesseOrAmount = () => check(!['N1','N2','N3'].includes(values.normgroesseCode) && !hasAmount,
+      'Es muss eine Normgröße (N1, N2 oder N3) oder eine Packungsgröße angegeben werden');
+  const checkForm = () => check(isBlank(values.dformText) || tooLong(values.dformText, 30),
+      'Die Darreichungsform muss angegeben werden und darf höchstens 30 Zeichen lang sein');
+
+  check(!/^[1-9][0-9]{0,5}$/.test(String(values.dispenseQuantity ?? '').trim()),
+      'Die Anzahl der Packungen muss eine ganze Zahl größer als 0 sein');
+
+  switch (values.profile) {
+    case MedicamentProfilePZN.profile:
+      check(!/^[0-9]{8}$/.test(values.pznCode ?? ''), 'Die PZN muss aus genau 8 Ziffern bestehen');
+      check(isBlank(values.pznText) || tooLong(values.pznText, 100),
+          'Der Handelsname muss angegeben werden und darf höchstens 100 Zeichen lang sein');
+      check(isBlank(values.dformCode), 'Die Darreichungsform muss angegeben werden');
+      checkNormgroesseOrAmount();
+      checkAmountUnit();
+      break;
+    case MedicamentProfileFreeText.profile:
+      check(isBlank(values.medicationText) || tooLong(values.medicationText, 500),
+          'Der Verordnungstext muss angegeben werden und darf höchstens 500 Zeichen lang sein');
+      break;
+    case MedicamentProfileIngredient.profile:
+      checkForm();
+      checkNormgroesseOrAmount();
+      checkAmountUnit();
+      (values.ingredients ?? []).forEach(ingredient => {
+        check(isBlank(ingredient.askText) || tooLong(ingredient.askText, 80),
+            'Die Wirkstoffbezeichnung muss angegeben werden und darf höchstens 80 Zeichen lang sein');
+        check(!isPositiveNumber(ingredient.strengthNumeratorValue) || isBlank(ingredient.strengthNumeratorUnit) || tooLong(ingredient.strengthNumeratorUnit, 15),
+            'Die Wirkstärke muss mit Zahlenwert und Maßeinheit (höchstens 15 Zeichen) angegeben werden');
+        check(tooLong(ingredient.strengthDenominatorUnit, 15), 'Die Bezugseinheit der Wirkstärke darf höchstens 15 Zeichen lang sein');
+      });
+      break;
+    case MedicamentProfileCompounding.profile: {
+      check(tooLong(values.medicationText, 70), 'Der Name der Rezeptur darf höchstens 70 Zeichen lang sein');
+      checkForm();
+      check(!hasAmount || isBlank(values.amountNumeratorUnit) || tooLong(values.amountNumeratorUnit, 12),
+          'Die Gesamtmenge der Rezeptur muss mit Zahlenwert und Einheit (höchstens 12 Zeichen) angegeben werden');
+      const ingredients = (values.ingredients ?? []).filter(ingredient => ingredient !== null);
+      check(ingredients.length === 0, 'Eine Rezeptur braucht mindestens einen Bestandteil');
+      ingredients.forEach(ingredient => {
+        const name = isBlank(ingredient.pznText) ? 'Bestandteil' : `Bestandteil "${ingredient.pznText}"`;
+        check(isBlank(ingredient.pznText) || tooLong(ingredient.pznText, 60),
+            'Der Name eines Bestandteils muss angegeben werden und darf höchstens 60 Zeichen lang sein');
+        check(!isBlank(ingredient.pznCode) && !/^[0-9]{8}$/.test(ingredient.pznCode), `${name}: Die PZN muss aus genau 8 Ziffern bestehen`);
+        check(tooLong(ingredient.dformText, 30), `${name}: Die Darreichungsform darf höchstens 30 Zeichen lang sein`);
+        const hasStrength = isPositiveNumber(ingredient.strengthNumeratorValue) && !isBlank(ingredient.strengthNumeratorUnit)
+            && !tooLong(ingredient.strengthNumeratorUnit, 12) && !tooLong(ingredient.strengthNumeratorValue, 7);
+        check(isBlank(ingredient.strengthText) && !hasStrength,
+            `${name}: Die Menge muss als Freitext oder mit Zahlenwert und Maßeinheit (höchstens 12 Zeichen) angegeben werden`);
+      });
+      break;
+    }
+    default:
+      errors.push('Die Art der Verordnung muss gewählt werden');
+  }
+  return errors;
+}
+
+export function saveMedicationToBundle(bundle, popupValues) {
+  const medicationEntryIndex = bundle.entry.findIndex(row=>row.resource.resourceType=='Medication');
+  bundle.entry[medicationEntryIndex] = MedicamentProfile.buildFHIR(popupValues);
+  const medicationRequest = bundle.entry.find(row=>row.resource.resourceType=='MedicationRequest');
+  MedicationRequestPrescription.modifyFHIR(medicationRequest, popupValues);
+  return bundle;
 }

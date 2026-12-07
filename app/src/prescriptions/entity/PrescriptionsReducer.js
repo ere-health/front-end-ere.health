@@ -19,9 +19,11 @@ import {
 import { 
   MedicamentProfile,
   MedicationRequestPrescription,
+  saveMedicationToBundle,
+  updateMedicationLine,
 } from "../../components/popup/boundary/MedicamentProfile.js"
 import { Mapper } from "../../libs/helper/Mapper.js";
-import { upgradeBundleToKbv14, getDosageText } from "./Kbv14.js";
+import { prepareBundleForSigning, getDosageText } from "./Kbv14.js";
 import { createReducer } from "../../libs/redux-toolkit.esm.js"
 import { settingsReducer }   from "../../components/settings/entity/SettingsReducer.js";
 import serverWebSocketActionForwarder from "../../prescriptions/boundary/websocket/ServerWebSocketActionForwarder.js";
@@ -45,6 +47,7 @@ import {
   sendToPharmacyAction,
   addMedicationLineAction,
   removeMedicationLineAction,
+  updateMedicationLineAction,
   showGetSignatureModeResponseAction,
   activateComfortSignatureAction,
   deactivateComfortSignatureAction,
@@ -89,6 +92,16 @@ function setPrescriptionInState(state, prescription) {
       }
     });
   });
+}
+
+// write a line of the selectedPrescription back to the original list
+function writeSelectedLineBackToList(state, index) {
+  const selectedPrescriptionId = state.selectedPrescription.prescriptions[0].id;
+  for (const prescriptionList of state.list) {
+    if (selectedPrescriptionId == prescriptionList[0].id) {
+      prescriptionList[index] = state.selectedPrescription.prescriptions[index];
+    }
+  }
 }
 
 function addPrescriptionInState(state, prescription, newPrescription) {
@@ -288,14 +301,9 @@ export const prescriptions = createReducer(initialState, (builder) => {
 
       for(let list of payload) {
         for(let prescription of list) {
-          const medication = prescription.entry.filter(row=>row.resource.resourceType=='Medication')[0];
-          const medicationRequest = prescription.entry.filter(row=>row.resource.resourceType=='MedicationRequest')[0];
-          // delete substitution for ingredient prescriptions
-          if(medication.resource.meta.profile[0].startsWith("https://fhir.kbv.de/StructureDefinition/KBV_PR_ERP_Medication_Ingredient")) {
-            delete medicationRequest.resource.substitution;
-          }
-          // KBV eRP 1.4: profile versions, meta.versionId, dosage flag and generated dosage text
-          upgradeBundleToKbv14(prescription);
+          // no substitution for ingredient prescriptions, KBV eRP 1.4: profile versions,
+          // meta.versionId, dosage flag and generated dosage text
+          prepareBundleForSigning(prescription);
         }
       }
 
@@ -681,9 +689,12 @@ export const prescriptions = createReducer(initialState, (builder) => {
   builder.addCase(changeProfilePopupEditMedikamentAction, (state, { payload: profile }) => {
     const index = state.MedikamentPopup.index;
     const uuid  = state.MedikamentPopup.uuid;
+    // number of packages and dosage belong to the prescription, they survive a change of the medication type
+    const {dispenseQuantity, dosageInstruction} = state.MedikamentPopup;
     state.MedikamentPopup = {index, profile, uuid};
     Object.assign(state.MedikamentPopup, MedicamentProfile.buildEmpty(profile));
     Object.assign(state.MedikamentPopup, MedicationRequestPrescription.buildEmpty());
+    if (dispenseQuantity !== undefined) Object.assign(state.MedikamentPopup, {dispenseQuantity, dosageInstruction});
   });
   // UPDATE
   builder.addCase(updatePopupEditMedikamentAction, (state, { payload:{collection,index,field,value} }) => {
@@ -702,26 +713,21 @@ export const prescriptions = createReducer(initialState, (builder) => {
   // SAVE
   builder.addCase(savePopupEditMedikamentAction, (state) => {
     if (state.MedikamentPopup.index >= 0) {
-      // re-build Medication
-      const prescription = state.selectedPrescription.prescriptions[state.MedikamentPopup.index];
-      const medicationEntryIndex = prescription.entry.findIndex(row=>row.resource.resourceType=='Medication');
-      prescription.entry[medicationEntryIndex] = MedicamentProfile.buildFHIR(state.MedikamentPopup);
-      // update MedicationRequest (too complex to re-build)
-      const medicationRequest = prescription.entry.filter(row=>row.resource.resourceType=='MedicationRequest')[0];
-      const medication = prescription.entry.filter(row=>row.resource.resourceType=='Medication')[0];
-      MedicationRequestPrescription.modifyFHIR(medicationRequest, state.MedikamentPopup, medication.resource.code.coding[0].code);
+      // re-build Medication, update MedicationRequest (too complex to re-build)
+      saveMedicationToBundle(state.selectedPrescription.prescriptions[state.MedikamentPopup.index], state.MedikamentPopup);
 
-      // write selectedPrescription lines back to original list
-      const selectedPrescriptionId = state.selectedPrescription.prescriptions[0].id;
-      for (const prescriptionList of state.list) {
-        if (selectedPrescriptionId == prescriptionList[0].id) {
-          prescriptionList[state.MedikamentPopup.index] = state.selectedPrescription.prescriptions[state.MedikamentPopup.index];
-        }
-      }
+      writeSelectedLineBackToList(state, state.MedikamentPopup.index);
     }
     state.MedikamentPopup = {};
   });
   // Medication Line (prescription)
+  // UPDATE name, PZN or dosage in the line itself
+  builder.addCase(updateMedicationLineAction, (state, { payload: {index, field, value} }) => {
+    const prescription = state.selectedPrescription.prescriptions?.[index];
+    if (!prescription) return;
+    updateMedicationLine(prescription, field, value);
+    writeSelectedLineBackToList(state, index);
+  });
   // ADD
   builder.addCase(addMedicationLineAction, (state) => {
     // clone medication line (first prescription)
